@@ -1,9 +1,9 @@
 # OpenPAVE Playwright Skill
-# Browser automation - screenshots, PDFs, codegen, and testing
+# Browser automation - screenshots, PDFs, codegen, sessions, and testing
 
 name: playwright
-version: 1.0.0
-description: Browser automation with Playwright - screenshots, PDFs, code generation, and testing
+version: 1.1.0
+description: Browser automation with Playwright - screenshots, PDFs, code generation, session management, and testing
 
 author:
   name: cnrai
@@ -26,13 +26,27 @@ commands:
       - "[filename]"
     options:
       - -b, --browser <name>
+      - --channel <channel>
       - --viewport <WxH>
       - -d, --device <name>
       - --color-scheme <scheme>
       - --full-page
+      - --session <name>
+      - --load-storage <file>
+      - --save-storage <file>
       - --wait-for-selector <selector>
       - --wait-for-timeout <ms>
       - --timeout <ms>
+      - --ignore-https-errors
+      - --lang <locale>
+      - --timezone <zone>
+      - --geolocation <coordinates>
+      - --user-agent <ua string>
+      - --proxy-server <proxy>
+      - --proxy-bypass <bypass>
+      - --user-data-dir <directory>
+      - --save-har <filename>
+      - --save-har-glob <glob pattern>
       - --json
       - --summary
 
@@ -42,11 +56,33 @@ commands:
       - <url>
       - "[filename]"
     options:
+      - --paper-format <format>
+      - --session <name>
+      - --load-storage <file>
+      - --save-storage <file>
       - --wait-for-selector <selector>
       - --wait-for-timeout <ms>
       - --timeout <ms>
       - --json
       - --summary
+
+  - name: login
+    description: Log in to a site interactively and save the session
+    args:
+      - <url>
+    options:
+      - --session <name>
+      - -b, --browser <name>
+      - --channel <channel>
+      - --viewport <WxH>
+
+  - name: sessions
+    description: List or delete saved login sessions
+    args:
+      - "[action]"
+      - "[name]"
+    options:
+      - --json
 
   - name: codegen
     description: Generate test code interactively
@@ -55,10 +91,12 @@ commands:
     options:
       - -t, --target <language>
       - -o, --output <file>
+      - --test-id-attribute <attr>
       - -b, --browser <name>
       - -d, --device <name>
       - --color-scheme <scheme>
       - --viewport <WxH>
+      - --session <name>
       - --load-storage <file>
       - --save-storage <file>
 
@@ -71,6 +109,9 @@ commands:
       - -d, --device <name>
       - --color-scheme <scheme>
       - --viewport <WxH>
+      - --session <name>
+      - --load-storage <file>
+      - --save-storage <file>
 
   - name: test
     description: Run Playwright tests
@@ -138,6 +179,7 @@ permissions:
   fs.write:
     - "tmp/*"
     - /tmp/*
+    - "~/.pave/playwright/*"
   network: []
   modules:
     - fs
@@ -146,6 +188,9 @@ permissions:
     - npx
     - playwright
     - mkdir
+    - stat
+    - ls
+    - rm
 
 # Platform compatibility
 platforms:
@@ -167,6 +212,9 @@ keywords:
   - codegen
   - e2e
   - web
+  - login
+  - session
+  - auth
 
 category: development
 icon: "\U0001F3AD"

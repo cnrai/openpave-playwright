@@ -1,6 +1,6 @@
 # openpave-playwright
 
-Browser automation skill for OpenPAVE - take screenshots, generate PDFs, record test code, and run end-to-end tests using [Playwright](https://playwright.dev).
+Browser automation skill for OpenPAVE - take screenshots, generate PDFs, record test code, manage login sessions, and run end-to-end tests using [Playwright](https://playwright.dev).
 
 ## Installation
 
@@ -19,6 +19,51 @@ npx playwright install
 - **Browsers**: Run `npx playwright install` to install Chromium, Firefox, and WebKit
 - **System deps** (Linux): Run `npx playwright install-deps` for missing libraries
 
+## Session Management (Login & Auth)
+
+Playwright can save and reuse login sessions (cookies + localStorage). This lets you take authenticated screenshots of sites like LinkedIn, GitHub, etc.
+
+### Login Workflow
+
+```bash
+# Step 1: Log in to a site (browser opens, you log in, close it)
+playwright login https://linkedin.com
+# -> Session saved as "linkedin" (derived from hostname)
+
+# Step 1b: Or specify a custom session name
+playwright login https://linkedin.com --session my-linkedin
+
+# Step 2: Use the session for screenshots, PDFs, or browsing
+playwright screenshot https://linkedin.com/feed --session linkedin
+playwright pdf https://linkedin.com/in/someone --session linkedin
+playwright open https://linkedin.com --session linkedin
+
+# Step 3: List all saved sessions
+playwright sessions
+
+# Step 4: Delete a session
+playwright sessions delete linkedin
+```
+
+### How It Works
+
+1. **`playwright login <url>`** opens an interactive browser via `codegen`. You log in normally (enter username, password, 2FA, etc.), then close the browser window.
+2. Playwright saves all cookies and localStorage to `~/.pave/playwright/sessions/<name>.json`.
+3. **`--session <name>`** on any command loads that session file before navigating, so you appear logged in.
+4. Sessions auto-refresh: using `--session` both loads the existing state AND saves updated state after the command completes (cookies may get refreshed).
+
+### Session Storage
+
+Sessions are stored in: `~/.pave/playwright/sessions/`
+
+Each session is a JSON file containing cookies and localStorage entries. You can also use raw Playwright storage state files:
+
+```bash
+# Use raw file paths instead of named sessions
+playwright screenshot https://example.com --load-storage ./my-auth.json
+playwright codegen https://example.com --save-storage ./my-auth.json
+```
+
 ## Usage
 
 ### Screenshots
@@ -32,6 +77,9 @@ playwright screenshot https://example.com tmp/example.png
 
 # Full-page screenshot
 playwright screenshot https://example.com --full-page
+
+# Authenticated screenshot
+playwright screenshot https://linkedin.com/feed --session linkedin
 
 # Mobile device emulation
 playwright screenshot https://example.com --device "iPhone 13"
@@ -48,6 +96,18 @@ playwright screenshot https://example.com --color-scheme dark
 # Wait for content to load
 playwright screenshot https://example.com --wait-for-selector ".main-content"
 playwright screenshot https://example.com --wait-for-timeout 3000
+
+# Ignore HTTPS errors
+playwright screenshot https://self-signed.example.com --ignore-https-errors
+
+# Custom locale and timezone
+playwright screenshot https://example.com --lang ja-JP --timezone Asia/Tokyo
+
+# Through a proxy
+playwright screenshot https://example.com --proxy-server http://proxy:3128
+
+# Save network activity
+playwright screenshot https://example.com --save-har tmp/network.har
 ```
 
 ### PDF Generation
@@ -59,6 +119,13 @@ playwright pdf https://example.com
 # Save to specific file
 playwright pdf https://example.com tmp/page.pdf
 
+# Specific paper format
+playwright pdf https://example.com --paper-format A4
+playwright pdf https://example.com --paper-format Letter
+
+# Authenticated PDF
+playwright pdf https://linkedin.com/in/someone --session linkedin
+
 # Wait for dynamic content
 playwright pdf https://example.com --wait-for-timeout 2000
 ```
@@ -66,24 +133,17 @@ playwright pdf https://example.com --wait-for-timeout 2000
 ### Code Generation
 
 ```bash
-# Open codegen UI - interact with browser to generate test code
+# Open codegen UI
 playwright codegen https://example.com
 
 # Generate Python code
 playwright codegen https://example.com --target python
 
-# Generate C# code
-playwright codegen https://example.com --target csharp
+# With a logged-in session
+playwright codegen https://linkedin.com --session linkedin
 
 # Save generated code to file
 playwright codegen https://example.com --output tmp/test.spec.js
-
-# With device emulation
-playwright codegen https://example.com --device "iPad Pro"
-
-# Save/load authentication state
-playwright codegen https://example.com --save-storage tmp/auth.json
-playwright codegen https://example.com --load-storage tmp/auth.json
 ```
 
 ### Browser Management
@@ -91,7 +151,9 @@ playwright codegen https://example.com --load-storage tmp/auth.json
 ```bash
 # Open a URL in a browser
 playwright open https://example.com
-playwright open https://example.com --browser firefox
+
+# Open with session
+playwright open https://github.com --session github
 
 # Install all browsers
 playwright install
@@ -104,9 +166,6 @@ playwright install webkit
 # Install with system dependencies
 playwright install --with-deps
 
-# Install system dependencies only
-playwright install-deps
-
 # Remove browsers
 playwright uninstall
 playwright uninstall --all
@@ -118,14 +177,8 @@ playwright uninstall --all
 # Run all tests
 playwright test
 
-# Run specific test file
-playwright test tests/login.spec.js
-
-# Run in headed mode (see the browser)
+# Run in headed mode
 playwright test --headed
-
-# Run specific project
-playwright test --project chromium
 
 # Filter tests by name
 playwright test --grep "login"
@@ -135,28 +188,6 @@ playwright test --debug
 
 # UI mode
 playwright test --ui
-
-# Custom config
-playwright test --config playwright.config.js
-
-# Set retries and timeout
-playwright test --retries 2 --timeout 30000
-
-# Update snapshots
-playwright test --update-snapshots
-```
-
-### Reports & Traces
-
-```bash
-# Show HTML test report
-playwright show-report
-
-# Show specific report
-playwright show-report tmp/playwright-report
-
-# Open trace viewer
-playwright show-trace tmp/trace.zip
 ```
 
 ### Utilities
@@ -175,6 +206,8 @@ playwright clear-cache
 |---------|-------------|
 | `screenshot <url> [file]` | Capture page screenshot (PNG) |
 | `pdf <url> [file]` | Save page as PDF |
+| `login <url>` | Log in interactively and save session |
+| `sessions [delete <name>]` | List or delete saved sessions |
 | `codegen [url]` | Generate test code interactively |
 | `open [url]` | Open page in browser |
 | `test [filter...]` | Run Playwright tests |
@@ -186,19 +219,34 @@ playwright clear-cache
 | `clear-cache` | Clear build and test caches |
 | `version` | Show Playwright version |
 
-## Browsers
+## Common Options
 
-| Browser | Name | Description |
-|---------|------|-------------|
-| Chromium | `chromium` | Default browser |
-| Firefox | `firefox` | Mozilla Firefox |
-| WebKit | `webkit` | Safari rendering engine |
-| Chrome | `chrome` | Google Chrome (branded) |
-| Edge | `msedge` | Microsoft Edge (branded) |
+These options work on `screenshot`, `pdf`, `codegen`, and `open`:
+
+| Option | Description |
+|--------|-------------|
+| `--session <name>` | Use a named session (stored in `~/.pave/playwright/sessions/`) |
+| `--load-storage <file>` | Load auth state from file |
+| `--save-storage <file>` | Save auth state to file |
+| `-b, --browser <name>` | Browser: chromium, firefox, webkit |
+| `--channel <channel>` | Chrome channel: chrome, chrome-beta, msedge-dev |
+| `-d, --device <name>` | Emulate device (e.g. "iPhone 13") |
+| `--viewport <WxH>` | Viewport size (e.g. 1280x720) |
+| `--color-scheme <scheme>` | Color scheme: light, dark |
+| `--lang <locale>` | Language (e.g. en-GB, ja-JP) |
+| `--timezone <tz>` | Timezone (e.g. Asia/Hong_Kong) |
+| `--geolocation <lat,lng>` | Geolocation coordinates |
+| `--user-agent <string>` | Custom user agent string |
+| `--ignore-https-errors` | Ignore HTTPS certificate errors |
+| `--proxy-server <proxy>` | HTTP/SOCKS proxy |
+| `--proxy-bypass <domains>` | Comma-separated domains to bypass proxy |
+| `--user-data-dir <dir>` | Persistent browser profile directory |
+| `--timeout <ms>` | Navigation timeout |
+| `--save-har <file>` | Record network activity to HAR file |
 
 ## Output
 
-Screenshots and PDFs are saved to `tmp/` by default if no output path is specified. Use `--json` for machine-readable output:
+Screenshots and PDFs are saved to `tmp/` by default. Use `--json` for machine-readable output:
 
 ```json
 {
@@ -206,26 +254,19 @@ Screenshots and PDFs are saved to `tmp/` by default if no output path is specifi
   "url": "https://example.com",
   "path": "tmp/screenshot-example.com-1234567890.png",
   "size": 45678,
-  "sizeHuman": "44.6 KB"
+  "sizeHuman": "44.6 KB",
+  "session": "linkedin"
 }
 ```
 
-## Device Emulation
-
-Playwright supports emulating many devices. Popular options:
-
-- `"iPhone 13"`, `"iPhone 13 Pro Max"`
-- `"iPad Pro"`, `"iPad Mini"`
-- `"Pixel 5"`, `"Galaxy S9+"`
-- `"Desktop Chrome"`, `"Desktop Firefox"`, `"Desktop Safari"`
-
 ## Notes
 
-- **PDF generation** only works with Chromium (this is a Playwright limitation)
-- **codegen** opens an interactive browser window; it requires a display
-- **Screenshots** default to PNG format
-- Output files go to `tmp/` directory by default (PAVE convention)
-- All commands pass through to the Playwright CLI; see [Playwright docs](https://playwright.dev/docs/cli) for full details
+- **PDF generation** only works with Chromium (Playwright limitation)
+- **codegen/login** open interactive browser windows; require a display
+- **Sessions** are stored as JSON in `~/.pave/playwright/sessions/`
+- **`--session`** both loads and saves -- cookies get refreshed automatically
+- Output files default to `tmp/` directory (PAVE convention)
+- Paper formats for PDF: Letter, Legal, Tabloid, Ledger, A0-A6
 
 ## License
 
