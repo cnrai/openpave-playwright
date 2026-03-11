@@ -903,6 +903,337 @@ function cmdUninstall(opts) {
 }
 
 // ===================================================================
+// Playwright module path detection (for eval/scrape commands)
+// ===================================================================
+
+/**
+ * Find the path to the playwright module's index.mjs for use in
+ * dynamically-generated ESM scripts. npx playwright works fine for
+ * CLI commands, but eval/scrape need to `import { chromium }` from
+ * the module directly.
+ */
+function findPlaywrightModulePath() {
+  // Try common locations
+  var paths = [
+    // npm global install via @playwright/cli
+    exec('node -e "try{console.log(require.resolve(\'playwright\'))}catch(e){}" 2>/dev/null').trim(),
+    // nvm global
+    exec('ls /Users/*/\\.nvm/versions/node/*/lib/node_modules/@playwright/cli/node_modules/playwright/index.mjs 2>/dev/null || true').trim().split('\n')[0],
+    // Homebrew node
+    exec('ls /opt/homebrew/lib/node_modules/@playwright/cli/node_modules/playwright/index.mjs 2>/dev/null || true').trim().split('\n')[0],
+    // System node
+    exec('ls /usr/local/lib/node_modules/@playwright/cli/node_modules/playwright/index.mjs 2>/dev/null || true').trim().split('\n')[0],
+    // npx resolve
+    exec('npx --yes playwright --version >/dev/null 2>&1 && node -e "console.log(require.resolve(\'@playwright/cli/node_modules/playwright\'))" 2>/dev/null').trim(),
+  ];
+
+  for (var i = 0; i < paths.length; i++) {
+    var p = paths[i];
+    if (p && p.length > 5 && !p.includes('Error') && !p.includes('Cannot')) {
+      // For ESM imports, we need to point to the exact file (index.mjs)
+      if (p.endsWith('.mjs')) {
+        return p;
+      }
+      if (p.endsWith('.js')) {
+        // Check if there's an .mjs variant
+        var mjsPath = p.replace(/\.js$/, '.mjs');
+        var mjsExists = exec('test -f "' + mjsPath + '" && echo yes || echo no').trim();
+        if (mjsExists === 'yes') return mjsPath;
+        return p;
+      }
+      // It's a directory - look for index.mjs or index.js
+      var mjsIndex = p + '/index.mjs';
+      var jsIndex = p + '/index.js';
+      var hasMjs = exec('test -f "' + mjsIndex + '" && echo yes || echo no').trim();
+      if (hasMjs === 'yes') return mjsIndex;
+      var hasJs = exec('test -f "' + jsIndex + '" && echo yes || echo no').trim();
+      if (hasJs === 'yes') return jsIndex;
+      return p;
+    }
+  }
+
+  return null;
+}
+
+// ===================================================================
+// Command: eval - Execute JavaScript on a page and return results
+// ===================================================================
+
+function cmdEval(opts, url, expression) {
+  if (!url) {
+    throw new Error('URL is required. Usage: playwright eval <url> <js-expression> [--session <name>]');
+  }
+  if (!expression) {
+    throw new Error('JavaScript expression is required. Usage: playwright eval <url> <js-expression>');
+  }
+
+  var pwModulePath = findPlaywrightModulePath();
+  if (!pwModulePath) {
+    throw new Error('Cannot find playwright module. Install with: npm install -g playwright');
+  }
+
+  // Build a temporary Node.js script that uses Playwright's Node API
+  var tmpDir = '/tmp/pave_playwright_eval';
+  ensureDir(tmpDir);
+  var tmpScript = tmpDir + '/eval_' + Date.now() + '.mjs';
+
+  // Resolve session
+  var sessionPath = null;
+  if (opts.session) {
+    sessionPath = resolveSessionPath(opts.session);
+    if (!fs.existsSync(sessionPath)) {
+      sessionPath = null;
+    }
+  } else if (opts['load-storage']) {
+    sessionPath = resolvePath(opts['load-storage']);
+  }
+
+  var waitTimeout = parseInt(opts['wait-for-timeout'] || '2000', 10);
+  var navTimeout = parseInt(opts.timeout || '30000', 10);
+
+  // Build the script content - use resolved playwright path
+  var importPath = pwModulePath.replace(/'/g, "\\'");
+  var scriptLines = [
+    'import { chromium } from "' + importPath + '";',
+    'import { readFileSync } from "fs";',
+    '',
+    'const url = ' + JSON.stringify(url) + ';',
+    'const expression = ' + JSON.stringify(expression) + ';',
+    'const sessionFile = ' + JSON.stringify(sessionPath) + ';',
+    'const waitTimeout = ' + waitTimeout + ';',
+    'const navTimeout = ' + navTimeout + ';',
+    '',
+    'async function run() {',
+    '  const launchOpts = { headless: true };',
+    '  const browser = await chromium.launch(launchOpts);',
+    '  const contextOpts = {',
+    '    userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",',
+    '    viewport: { width: 1280, height: 800 }',
+    '  };',
+    '  if (sessionFile) {',
+    '    try {',
+    '      contextOpts.storageState = JSON.parse(readFileSync(sessionFile, "utf8"));',
+    '    } catch (e) {',
+    '      console.error("Warning: Could not load session:", e.message);',
+    '    }',
+    '  }',
+    '  const context = await browser.newContext(contextOpts);',
+    '  const page = await context.newPage();',
+    '',
+    '  try {',
+    '    await page.goto(url, { waitUntil: "domcontentloaded", timeout: navTimeout });',
+    '    if (waitTimeout > 0) await page.waitForTimeout(waitTimeout);',
+    '',
+    '    const result = await page.evaluate(() => {',
+    '      ' + expression,
+    '    });',
+    '',
+    '    if (typeof result === "string") {',
+    '      console.log(result);',
+    '    } else {',
+    '      console.log(JSON.stringify(result, null, 2));',
+    '    }',
+    '  } catch (err) {',
+    '    console.error("Eval error:", err.message);',
+    '    process.exit(1);',
+    '  } finally {',
+    '    await browser.close();',
+    '  }',
+    '}',
+    '',
+    'run().catch(err => { console.error("Fatal:", err.message); process.exit(1); });'
+  ];
+
+  var scriptContent = scriptLines.join('\n');
+
+  // Write the temp script
+  try {
+    fs.writeFileSync(tmpScript, scriptContent);
+  } catch (e) {
+    // Fallback: use system.exec to write
+    exec('cat > ' + shellEscape(tmpScript) + ' << ' + "'PAVE_EVAL_EOF'\n" + scriptContent + "\nPAVE_EVAL_EOF");
+  }
+
+  // Execute it with Node.js (not npx playwright - we need the Node API)
+  var nodeCmd = 'node --experimental-vm-modules ' + shellEscape(tmpScript) + ' 2>&1';
+  var result = execCommand(nodeCmd, { ignoreStderr: true });
+
+  // Clean up
+  try {
+    exec('rm -f ' + shellEscape(tmpScript));
+  } catch (e) {}
+
+  var output = (result.stdout || '').trim();
+
+  if (opts.json) {
+    try {
+      var parsed = JSON.parse(output);
+      console.log(JSON.stringify({ success: true, url: url, result: parsed }, null, 2));
+    } catch (e) {
+      console.log(JSON.stringify({ success: true, url: url, result: output }, null, 2));
+    }
+  } else {
+    if (output) {
+      console.log(output);
+    }
+  }
+}
+
+// ===================================================================
+// Command: eval-file - Execute a JS file with Playwright on a page
+// ===================================================================
+
+function cmdEvalFile(opts, url, scriptFile) {
+  if (!url) {
+    throw new Error('URL is required. Usage: playwright eval-file <url> <script.js> [--session <name>]');
+  }
+  if (!scriptFile) {
+    throw new Error('Script file is required. Usage: playwright eval-file <url> <script.js>');
+  }
+
+  var scriptPath = resolvePath(scriptFile);
+  if (!fs.existsSync(scriptPath)) {
+    throw new Error('Script file not found: ' + scriptPath);
+  }
+
+  var expression = fs.readFileSync(scriptPath, 'utf8');
+  // Delegate to cmdEval
+  cmdEval(opts, url, expression);
+}
+
+// ===================================================================
+// Command: scrape - Navigate to URL(s) and extract page text/data
+// ===================================================================
+
+function cmdScrape(opts, urlsArg) {
+  var urls = [];
+  if (urlsArg) {
+    // Could be comma-separated or a single URL
+    urls = urlsArg.split(',').map(function(u) { return u.trim(); }).filter(Boolean);
+  }
+  if (urls.length === 0) {
+    throw new Error('At least one URL is required. Usage: playwright scrape <url>[,url2,...] [--session <name>]');
+  }
+
+  var pwModulePath = findPlaywrightModulePath();
+  if (!pwModulePath) {
+    throw new Error('Cannot find playwright module. Install with: npm install -g playwright');
+  }
+
+  // Resolve session
+  var sessionPath = null;
+  if (opts.session) {
+    sessionPath = resolveSessionPath(opts.session);
+    if (!fs.existsSync(sessionPath)) {
+      sessionPath = null;
+    }
+  }
+
+  var waitTimeout = parseInt(opts['wait-for-timeout'] || '2000', 10);
+  var navTimeout = parseInt(opts.timeout || '30000', 10);
+  var selector = opts.selector || opts['wait-for-selector'] || null;
+
+  var tmpDir = '/tmp/pave_playwright_eval';
+  ensureDir(tmpDir);
+  var tmpScript = tmpDir + '/scrape_' + Date.now() + '.mjs';
+
+  var importPath = pwModulePath.replace(/'/g, "\\'");
+  var scriptLines = [
+    'import { chromium } from "' + importPath + '";',
+    'import { readFileSync } from "fs";',
+    '',
+    'const urls = ' + JSON.stringify(urls) + ';',
+    'const sessionFile = ' + JSON.stringify(sessionPath) + ';',
+    'const waitTimeout = ' + waitTimeout + ';',
+    'const navTimeout = ' + navTimeout + ';',
+    'const selector = ' + JSON.stringify(selector) + ';',
+    '',
+    'async function run() {',
+    '  const browser = await chromium.launch({ headless: true });',
+    '  const contextOpts = {',
+    '    userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",',
+    '    viewport: { width: 1280, height: 800 }',
+    '  };',
+    '  if (sessionFile) {',
+    '    try {',
+    '      contextOpts.storageState = JSON.parse(readFileSync(sessionFile, "utf8"));',
+    '    } catch (e) {}',
+    '  }',
+    '  const context = await browser.newContext(contextOpts);',
+    '  const page = await context.newPage();',
+    '  const results = [];',
+    '',
+    '  for (const url of urls) {',
+    '    try {',
+    '      await page.goto(url, { waitUntil: "domcontentloaded", timeout: navTimeout });',
+    '      if (selector) {',
+    '        try { await page.waitForSelector(selector, { timeout: 5000 }); } catch(e) {}',
+    '      }',
+    '      if (waitTimeout > 0) await page.waitForTimeout(waitTimeout);',
+    '',
+    '      const data = await page.evaluate(() => {',
+    '        return {',
+    '          title: document.title,',
+    '          url: window.location.href,',
+    '          text: document.body.innerText.substring(0, 10000)',
+    '        };',
+    '      });',
+    '      results.push(data);',
+    '    } catch (err) {',
+    '      results.push({ url, error: err.message });',
+    '    }',
+    '  }',
+    '',
+    '  await browser.close();',
+    '  console.log(JSON.stringify(results));',
+    '}',
+    '',
+    'run().catch(err => { console.error("Fatal:", err.message); process.exit(1); });'
+  ];
+
+  var scriptContent = scriptLines.join('\n');
+
+  try {
+    fs.writeFileSync(tmpScript, scriptContent);
+  } catch (e) {
+    exec('cat > ' + shellEscape(tmpScript) + ' << ' + "'PAVE_SCRAPE_EOF'\n" + scriptContent + "\nPAVE_SCRAPE_EOF");
+  }
+
+  var nodeCmd = 'node --experimental-vm-modules ' + shellEscape(tmpScript) + ' 2>&1';
+  var result = execCommand(nodeCmd, { ignoreStderr: true });
+
+  try {
+    exec('rm -f ' + shellEscape(tmpScript));
+  } catch (e) {}
+
+  var output = (result.stdout || '').trim();
+
+  if (opts.json) {
+    console.log(output);
+  } else {
+    // Parse and display nicely
+    try {
+      var pages = JSON.parse(output);
+      for (var i = 0; i < pages.length; i++) {
+        var p = pages[i];
+        if (p.error) {
+          console.log('--- ERROR: ' + p.url + ' ---');
+          console.log(p.error);
+        } else {
+          console.log('--- ' + p.title + ' ---');
+          console.log('URL: ' + p.url);
+          console.log('');
+          console.log(p.text);
+        }
+        if (i < pages.length - 1) console.log('\n');
+      }
+    } catch (e) {
+      console.log(output);
+    }
+  }
+}
+
+// ===================================================================
 // Help
 // ===================================================================
 
@@ -916,6 +1247,9 @@ function printHelp() {
   console.log('COMMANDS:');
   console.log('  screenshot <url> [file]    Capture a page screenshot');
   console.log('  pdf <url> [file]           Save a page as PDF');
+  console.log('  eval <url> <js-expr>       Run JavaScript on a page, return result');
+  console.log('  eval-file <url> <file>     Run JS file on a page, return result');
+  console.log('  scrape <url>[,url2,...]    Extract page text from one or more URLs');
   console.log('  login <url>                Log in to a site and save session');
   console.log('  sessions [delete <name>]   List or delete saved sessions');
   console.log('  codegen [url]              Generate test code interactively');
@@ -1009,6 +1343,11 @@ function printHelp() {
   console.log('  playwright screenshot https://example.com tmp/example.png --full-page');
   console.log('  playwright screenshot https://linkedin.com/in/someone --session linkedin');
   console.log('  playwright pdf https://example.com tmp/page.pdf --paper-format A4');
+  console.log('  playwright eval https://example.com "return document.title"');
+  console.log('  playwright eval https://linkedin.com/in/someone "return { name: document.querySelector(\\\"h1\\\").textContent.trim(), text: document.body.innerText.substring(0, 3000) }" --session linkedin');
+  console.log('  playwright eval-file https://example.com tmp/my-script.js --session linkedin');
+  console.log('  playwright scrape https://example.com --session linkedin');
+  console.log('  playwright scrape "https://url1.com,https://url2.com" --session linkedin');
   console.log('  playwright login https://github.com --session github');
   console.log('  playwright codegen https://example.com --target python');
   console.log('  playwright open https://example.com --session linkedin');
@@ -1039,6 +1378,18 @@ function main() {
 
     case 'pdf':
       cmdPdf(parsed.options, parsed.positional[0], parsed.positional[1]);
+      break;
+
+    case 'eval':
+      cmdEval(parsed.options, parsed.positional[0], parsed.positional.slice(1).join(' '));
+      break;
+
+    case 'eval-file':
+      cmdEvalFile(parsed.options, parsed.positional[0], parsed.positional[1]);
+      break;
+
+    case 'scrape':
+      cmdScrape(parsed.options, parsed.positional[0]);
       break;
 
     case 'login':

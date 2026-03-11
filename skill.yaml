@@ -2,7 +2,7 @@
 # Browser automation - screenshots, PDFs, codegen, sessions, and testing
 
 name: playwright
-version: 1.1.0
+version: 1.2.0
 description: Browser automation with Playwright - screenshots, PDFs, code generation, session management, and testing
 
 author:
@@ -65,6 +65,43 @@ commands:
       - --timeout <ms>
       - --json
       - --summary
+
+  - name: eval
+    description: Run JavaScript on a page and return the result
+    args:
+      - <url>
+      - <expression>
+    options:
+      - --session <name>
+      - --load-storage <file>
+      - --wait-for-timeout <ms>
+      - --timeout <ms>
+      - --json
+
+  - name: eval-file
+    description: Run a JS file on a page and return the result
+    args:
+      - <url>
+      - <script>
+    options:
+      - --session <name>
+      - --load-storage <file>
+      - --wait-for-timeout <ms>
+      - --timeout <ms>
+      - --json
+
+  - name: scrape
+    description: Extract page text from one or more URLs
+    args:
+      - <urls>
+    options:
+      - --session <name>
+      - --load-storage <file>
+      - --wait-for-selector <selector>
+      - --wait-for-timeout <ms>
+      - --timeout <ms>
+      - --selector <selector>
+      - --json
 
   - name: login
     description: Log in to a site interactively and save the session
@@ -187,10 +224,12 @@ permissions:
   system:
     - npx
     - playwright
+    - node
     - mkdir
     - stat
     - ls
     - rm
+    - cat
 
 # Platform compatibility
 platforms:
