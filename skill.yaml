@@ -2,7 +2,7 @@
 # Browser automation - screenshots, PDFs, codegen, sessions, and testing
 
 name: playwright
-version: 1.2.0
+version: 1.3.0
 description: Browser automation with Playwright - screenshots, PDFs, code generation, session management, and testing
 
 author:
@@ -32,6 +32,7 @@ commands:
       - --color-scheme <scheme>
       - --full-page
       - --session <name>
+      - --save-session
       - --load-storage <file>
       - --save-storage <file>
       - --wait-for-selector <selector>
@@ -58,6 +59,7 @@ commands:
     options:
       - --paper-format <format>
       - --session <name>
+      - --save-session
       - --load-storage <file>
       - --save-storage <file>
       - --wait-for-selector <selector>

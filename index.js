@@ -331,20 +331,27 @@ function appendCommonOpts(cmd, opts) {
   // --- Session / storage state ---
   // --session <name>  is a convenience alias: resolves to a stored session file
   // --load-storage / --save-storage are raw Playwright flags
+  //
+  // IMPORTANT: --session only LOADS an existing session by default.
+  // Use --save-session to also save after the command.
+  // The login command always saves (handled separately in cmdLogin).
+  // This prevents accidental overwrites of auth cookies (e.g. httpOnly
+  // cookies like LinkedIn's li_at that get lost on re-save).
   var loadStorage = opts['load-storage'];
   var saveStorage = opts['save-storage'];
 
-  // --session <name> implies both load (if exists) and save
   if (opts.session) {
     var sessPath = resolveSessionPath(opts.session);
-    // Always save after the command so the session stays fresh
-    saveStorage = sessPath;
     // Only load if file already exists
     try {
       if (fs.existsSync(sessPath)) {
         loadStorage = sessPath;
       }
     } catch (e) {}
+    // Only save if explicitly requested with --save-session
+    if (opts['save-session']) {
+      saveStorage = sessPath;
+    }
   }
 
   if (loadStorage) {
@@ -1008,11 +1015,13 @@ function cmdEval(opts, url, expression) {
     '  const browser = await chromium.launch(launchOpts);',
     '  const contextOpts = {',
     '    userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",',
-    '    viewport: { width: 1280, height: 800 }',
+    '    viewport: { width: 1280, height: 800 },',
+    '    bypassCSP: true',
     '  };',
     '  if (sessionFile) {',
     '    try {',
-    '      contextOpts.storageState = JSON.parse(readFileSync(sessionFile, "utf8"));',
+    '      const raw = JSON.parse(readFileSync(sessionFile, "utf8"));',
+    '      contextOpts.storageState = raw;',
     '    } catch (e) {',
     '      console.error("Warning: Could not load session:", e.message);',
     '    }',
@@ -1021,7 +1030,21 @@ function cmdEval(opts, url, expression) {
     '  const page = await context.newPage();',
     '',
     '  try {',
-    '    await page.goto(url, { waitUntil: "domcontentloaded", timeout: navTimeout });',
+    '    // Navigate with commit (fastest) then wait for URL to stabilize',
+    '    // This handles sites with multiple redirects (e.g. LinkedIn auth)',
+    '    await page.goto(url, { waitUntil: "commit", timeout: navTimeout });',
+    '',
+    '    // Wait for redirects to finish by watching URL stabilization',
+    '    let lastUrl = "";',
+    '    for (let i = 0; i < 10; i++) {',
+    '      await page.waitForTimeout(1000);',
+    '      try { await page.waitForLoadState("domcontentloaded", { timeout: 5000 }); } catch(e) {}',
+    '      const currentUrl = page.url();',
+    '      if (currentUrl === lastUrl) break;',
+    '      lastUrl = currentUrl;',
+    '    }',
+    '',
+    '    // Extra user-requested wait',
     '    if (waitTimeout > 0) await page.waitForTimeout(waitTimeout);',
     '',
     '    const result = await page.evaluate(() => {',
@@ -1152,7 +1175,8 @@ function cmdScrape(opts, urlsArg) {
     '  const browser = await chromium.launch({ headless: true });',
     '  const contextOpts = {',
     '    userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",',
-    '    viewport: { width: 1280, height: 800 }',
+    '    viewport: { width: 1280, height: 800 },',
+    '    bypassCSP: true',
     '  };',
     '  if (sessionFile) {',
     '    try {',
@@ -1165,7 +1189,16 @@ function cmdScrape(opts, urlsArg) {
     '',
     '  for (const url of urls) {',
     '    try {',
-    '      await page.goto(url, { waitUntil: "domcontentloaded", timeout: navTimeout });',
+    '      // Navigate with commit then wait for URL to stabilize',
+    '      await page.goto(url, { waitUntil: "commit", timeout: navTimeout });',
+    '      let lastUrl = "";',
+    '      for (let i = 0; i < 10; i++) {',
+    '        await page.waitForTimeout(1000);',
+    '        try { await page.waitForLoadState("domcontentloaded", { timeout: 5000 }); } catch(e) {}',
+    '        const currentUrl = page.url();',
+    '        if (currentUrl === lastUrl) break;',
+    '        lastUrl = currentUrl;',
+    '      }',
     '      if (selector) {',
     '        try { await page.waitForSelector(selector, { timeout: 5000 }); } catch(e) {}',
     '      }',
@@ -1264,7 +1297,8 @@ function printHelp() {
   console.log('  version                    Show Playwright version');
   console.log('');
   console.log('SESSION OPTIONS (screenshot, pdf, codegen, open, login):');
-  console.log('  --session <name>           Use a named session (saved in ~/.pave/playwright/sessions/)');
+  console.log('  --session <name>           Load a named session (saved in ~/.pave/playwright/sessions/)');
+  console.log('  --save-session             Also save session after command (default: load only)');
   console.log('  --load-storage <file>      Load auth state from file');
   console.log('  --save-storage <file>      Save auth state to file');
   console.log('');
