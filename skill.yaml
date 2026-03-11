@@ -1,0 +1,172 @@
+# OpenPAVE Playwright Skill
+# Browser automation - screenshots, PDFs, codegen, and testing
+
+name: playwright
+version: 1.0.0
+description: Browser automation with Playwright - screenshots, PDFs, code generation, and testing
+
+author:
+  name: cnrai
+  url: https://github.com/cnrai
+
+license: MIT
+homepage: https://github.com/cnrai/openpave-playwright
+repository: cnrai/openpave-playwright
+
+# Execution pattern
+pattern: sandbox
+entrypoint: index.js
+
+# Available commands
+commands:
+  - name: screenshot
+    description: Capture a page screenshot
+    args:
+      - <url>
+      - "[filename]"
+    options:
+      - -b, --browser <name>
+      - --viewport <WxH>
+      - -d, --device <name>
+      - --color-scheme <scheme>
+      - --full-page
+      - --wait-for-selector <selector>
+      - --wait-for-timeout <ms>
+      - --timeout <ms>
+      - --json
+      - --summary
+
+  - name: pdf
+    description: Save a page as PDF
+    args:
+      - <url>
+      - "[filename]"
+    options:
+      - --wait-for-selector <selector>
+      - --wait-for-timeout <ms>
+      - --timeout <ms>
+      - --json
+      - --summary
+
+  - name: codegen
+    description: Generate test code interactively
+    args:
+      - "[url]"
+    options:
+      - -t, --target <language>
+      - -o, --output <file>
+      - -b, --browser <name>
+      - -d, --device <name>
+      - --color-scheme <scheme>
+      - --viewport <WxH>
+      - --load-storage <file>
+      - --save-storage <file>
+
+  - name: open
+    description: Open a page in a browser
+    args:
+      - "[url]"
+    options:
+      - -b, --browser <name>
+      - -d, --device <name>
+      - --color-scheme <scheme>
+      - --viewport <WxH>
+
+  - name: test
+    description: Run Playwright tests
+    args:
+      - "[filter...]"
+    options:
+      - -c, --config <file>
+      - --project <name>
+      - --workers <count>
+      - --reporter <name>
+      - --headed
+      - --ui
+      - --debug
+      - -g, --grep <pattern>
+      - --retries <number>
+      - --timeout <ms>
+      - --output <dir>
+      - --update-snapshots
+
+  - name: install
+    description: Install Playwright browsers
+    args:
+      - "[browser...]"
+    options:
+      - --with-deps
+      - --force
+
+  - name: install-deps
+    description: Install system dependencies for browsers
+    args:
+      - "[browser...]"
+
+  - name: uninstall
+    description: Remove installed browsers
+    options:
+      - --all
+
+  - name: show-report
+    description: Open HTML test report
+    args:
+      - "[path]"
+
+  - name: show-trace
+    description: Open trace viewer
+    args:
+      - "[path]"
+
+  - name: clear-cache
+    description: Clear build and test caches
+    options:
+      - --json
+
+  - name: version
+    description: Show Playwright version
+    options:
+      - --json
+
+# No tokens required - this is a local tool
+tokens: {}
+
+# Sandbox permissions
+permissions:
+  fs.read:
+    - "*"
+  fs.write:
+    - "tmp/*"
+    - /tmp/*
+  network: []
+  modules:
+    - fs
+    - path
+  system:
+    - npx
+    - playwright
+    - mkdir
+
+# Platform compatibility
+platforms:
+  - darwin
+  - linux
+  - win32
+
+engines:
+  node: ">=16.0.0"
+
+# Metadata
+keywords:
+  - playwright
+  - browser
+  - automation
+  - screenshot
+  - pdf
+  - testing
+  - codegen
+  - e2e
+  - web
+
+category: development
+icon: "\U0001F3AD"
