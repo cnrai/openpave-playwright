@@ -395,8 +395,8 @@ function appendWaitOpts(cmd, opts) {
 function cmdVersion(opts) {
   var pw = requirePlaywright();
 
-  if (opts.json) {
-    console.log(JSON.stringify({ version: pw.version, command: pw.cmd }, null, 2));
+  if (!opts.summary) {
+    console.log(JSON.stringify({ version: pw.version, command: pw.cmd }));
   } else {
     console.log('Playwright ' + pw.version);
     console.log('Command: ' + pw.cmd);
@@ -448,7 +448,7 @@ function cmdScreenshot(opts, url, filename) {
   if (fs.existsSync(outputPath)) {
     var fileSize = getFileSize(outputPath);
 
-    if (opts.json) {
+    if (!opts.summary) {
       var jsonResult = {
         success: true,
         url: url,
@@ -457,7 +457,7 @@ function cmdScreenshot(opts, url, filename) {
         sizeHuman: formatBytes(fileSize)
       };
       if (opts.session) jsonResult.session = opts.session;
-      console.log(JSON.stringify(jsonResult, null, 2));
+      console.log(JSON.stringify(jsonResult));
     } else {
       console.log('Screenshot saved: ' + outputPath);
       console.log('  URL: ' + url);
@@ -512,7 +512,7 @@ function cmdPdf(opts, url, filename) {
   if (fs.existsSync(outputPath)) {
     var fileSize = getFileSize(outputPath);
 
-    if (opts.json) {
+    if (!opts.summary) {
       var jsonResult = {
         success: true,
         url: url,
@@ -521,7 +521,7 @@ function cmdPdf(opts, url, filename) {
         sizeHuman: formatBytes(fileSize)
       };
       if (opts.session) jsonResult.session = opts.session;
-      console.log(JSON.stringify(jsonResult, null, 2));
+      console.log(JSON.stringify(jsonResult));
     } else {
       console.log('PDF saved: ' + outputPath);
       console.log('  URL: ' + url);
@@ -702,8 +702,8 @@ function cmdSessions(opts, action, name) {
   // Default action: list
   var sessions = listSessions();
 
-  if (opts.json) {
-    console.log(JSON.stringify(sessions, null, 2));
+  if (!opts.summary) {
+    console.log(JSON.stringify(sessions));
     return;
   }
 
@@ -884,8 +884,8 @@ function cmdClearCache(opts) {
   var cmd = pw.cmd + ' clear-cache';
   var result = execCommand(cmd, { ignoreStderr: true });
 
-  if (opts.json) {
-    console.log(JSON.stringify({ success: true, message: 'Cache cleared' }, null, 2));
+  if (!opts.summary) {
+    console.log(JSON.stringify({ success: true, message: 'Cache cleared' }));
   } else {
     console.log('Playwright cache cleared.');
     if (result.stdout) console.log(result.stdout);
@@ -1088,12 +1088,12 @@ function cmdEval(opts, url, expression) {
 
   var output = (result.stdout || '').trim();
 
-  if (opts.json) {
+  if (!opts.summary) {
     try {
       var parsed = JSON.parse(output);
-      console.log(JSON.stringify({ success: true, url: url, result: parsed }, null, 2));
+      console.log(JSON.stringify({ success: true, url: url, result: parsed }));
     } catch (e) {
-      console.log(JSON.stringify({ success: true, url: url, result: output }, null, 2));
+      console.log(JSON.stringify({ success: true, url: url, result: output }));
     }
   } else {
     if (output) {
@@ -1241,7 +1241,7 @@ function cmdScrape(opts, urlsArg) {
 
   var output = (result.stdout || '').trim();
 
-  if (opts.json) {
+  if (!opts.summary) {
     console.log(output);
   } else {
     // Parse and display nicely
@@ -1357,7 +1357,7 @@ function printHelp() {
   console.log('  --force                    Force reinstallation');
   console.log('');
   console.log('GENERAL OPTIONS:');
-  console.log('  --json                     Output as JSON');
+  console.log('  --summary                   Output as human-readable summary');
   console.log('');
   console.log('SESSION WORKFLOW:');
   console.log('  # Step 1: Log in to LinkedIn (browser opens, you log in, close it)');

@@ -2,7 +2,7 @@
 # Browser automation - screenshots, PDFs, codegen, sessions, and testing
 
 name: playwright
-version: 1.3.0
+version: 1.4.0
 description: Browser automation with Playwright - screenshots, PDFs, code generation, session management, and testing
 
 author:
@@ -48,7 +48,6 @@ commands:
       - --user-data-dir <directory>
       - --save-har <filename>
       - --save-har-glob <glob pattern>
-      - --json
       - --summary
 
   - name: pdf
@@ -65,7 +64,6 @@ commands:
       - --wait-for-selector <selector>
       - --wait-for-timeout <ms>
       - --timeout <ms>
-      - --json
       - --summary
 
   - name: eval
@@ -78,7 +76,7 @@ commands:
       - --load-storage <file>
       - --wait-for-timeout <ms>
       - --timeout <ms>
-      - --json
+      - --summary
 
   - name: eval-file
     description: Run a JS file on a page and return the result
@@ -90,7 +88,7 @@ commands:
       - --load-storage <file>
       - --wait-for-timeout <ms>
       - --timeout <ms>
-      - --json
+      - --summary
 
   - name: scrape
     description: Extract page text from one or more URLs
@@ -103,7 +101,7 @@ commands:
       - --wait-for-timeout <ms>
       - --timeout <ms>
       - --selector <selector>
-      - --json
+      - --summary
 
   - name: login
     description: Log in to a site interactively and save the session
@@ -121,7 +119,7 @@ commands:
       - "[action]"
       - "[name]"
     options:
-      - --json
+      - --summary
 
   - name: codegen
     description: Generate test code interactively
@@ -201,12 +199,12 @@ commands:
   - name: clear-cache
     description: Clear build and test caches
     options:
-      - --json
+      - --summary
 
   - name: version
     description: Show Playwright version
     options:
-      - --json
+      - --summary
 
 # No tokens required - this is a local tool
 tokens: {}
