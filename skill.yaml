@@ -2,7 +2,7 @@
 # Browser automation - screenshots, PDFs, codegen, sessions, and testing
 
 name: playwright
-version: 1.4.0
+version: 1.4.1
 description: Browser automation with Playwright - screenshots, PDFs, code generation, session management, and testing
 
 author:
