@@ -107,7 +107,26 @@ function execCommand(cmd, options) {
     };
   }
 
-  throw new Error('System command execution not available. Run this via: pave run playwright');
+  // Fallback: use child_process.execSync when __ipc__ is not available
+  try {
+    var cp = require('child_process');
+    var safeCmd2 = 'unset NODE_OPTIONS; ' + cmd;
+    var stdout = cp.execSync(safeCmd2, { encoding: 'utf8', timeout: 120000 });
+    return {
+      stdout: stdout || '',
+      stderr: '',
+      exitCode: 0
+    };
+  } catch (err) {
+    if (err.stdout) {
+      return {
+        stdout: err.stdout || '',
+        stderr: err.stderr || '',
+        exitCode: err.status || 1
+      };
+    }
+    throw new Error('Command execution not available: ' + (err.message || err));
+  }
 }
 
 /**
@@ -164,6 +183,7 @@ function getFileSize(filePath) {
 // ===================================================================
 
 function findPlaywright() {
+  // Try sandbox exec first
   try {
     var version = exec('npx playwright --version 2>/dev/null').trim();
     if (version) {
@@ -175,6 +195,26 @@ function findPlaywright() {
     var version2 = exec('playwright --version 2>/dev/null').trim();
     if (version2) {
       return { cmd: 'playwright', version: version2 };
+    }
+  } catch (e) {}
+
+  // Fallback: use child_process.execSync if sandbox exec fails
+  // (sandbox may not propagate stdout correctly for complex commands)
+  try {
+    var cp = require('child_process');
+    var cmd = 'unset NODE_OPTIONS; npx playwright --version 2>/dev/null';
+    var result = cp.execSync(cmd, { encoding: 'utf8', timeout: 30000 }).trim();
+    if (result) {
+      return { cmd: 'npx playwright', version: result };
+    }
+  } catch (e) {}
+
+  try {
+    var cp2 = require('child_process');
+    var cmd2 = 'unset NODE_OPTIONS; playwright --version 2>/dev/null';
+    var result2 = cp2.execSync(cmd2, { encoding: 'utf8', timeout: 30000 }).trim();
+    if (result2) {
+      return { cmd: 'playwright', version: result2 };
     }
   } catch (e) {}
 
@@ -583,19 +623,56 @@ function cmdCodegen(opts, url) {
 function cmdOpen(opts, url) {
   var pw = requirePlaywright();
 
+  // If no URL provided but session name given, derive URL from session hostname
+  if (!url && opts.session) {
+    // Session names follow convention: replace dashes with dots, prepend https://
+    // e.g. "hkextender-com" -> "https://hkextender.com"
+    // But only if we can't find a stored URL in the session
+    var sessPath = resolveSessionPath(opts.session);
+    try {
+      if (fs.existsSync(sessPath)) {
+        var sessData = JSON.parse(fs.readFileSync(sessPath, 'utf8'));
+        // Try to extract origin from cookies
+        if (sessData.cookies && sessData.cookies.length > 0) {
+          var domain = sessData.cookies[0].domain || '';
+          // Remove leading dot if present
+          domain = domain.replace(/^\./, '');
+          if (domain) {
+            url = 'https://' + domain;
+          }
+        }
+        // Try to extract from origins
+        if (!url && sessData.origins && sessData.origins.length > 0) {
+          url = sessData.origins[0].origin;
+        }
+      }
+    } catch (e) {}
+  }
+
+  // Final fallback
+  if (!url) {
+    url = 'about:blank';
+  }
+
   var cmd = pw.cmd + ' open';
   cmd = appendCommonOpts(cmd, opts);
 
-  if (url) {
-    cmd += ' ' + shellEscape(url);
-  }
+  cmd += ' ' + shellEscape(url);
 
   console.log('Opening browser...');
-  if (url) console.log('  URL: ' + url);
+  console.log('  URL: ' + url);
   if (opts.browser || opts.b) console.log('  Browser: ' + (opts.browser || opts.b));
   if (opts.session) console.log('  Session: ' + opts.session);
 
-  execCommand(cmd, { ignoreStderr: true });
+  // Launch browser as detached process so we return immediately
+  var child = require('child_process').spawn(cmd, [], {
+    detached: true,
+    stdio: 'ignore',
+    shell: true
+  });
+  child.unref();
+
+  console.log(JSON.stringify({ success: true, url: url, action: 'opened', pid: child.pid }));
 }
 
 // ===================================================================
@@ -632,7 +709,6 @@ function cmdLogin(opts, url) {
   try {
     if (fs.existsSync(sessPath)) {
       cmd += ' --load-storage ' + shellEscape(sessPath);
-      console.log('Loading existing session: ' + sessionName);
     }
   } catch (e) {}
 
@@ -651,33 +727,23 @@ function cmdLogin(opts, url) {
 
   cmd += ' ' + shellEscape(url);
 
-  console.log('');
-  console.log('Login session: ' + sessionName);
-  console.log('Session file:  ' + sessPath);
-  console.log('');
-  console.log('A browser will open. Log in to the site, then close the browser.');
-  console.log('Your session (cookies + localStorage) will be saved automatically.');
-  console.log('');
-  console.log('After logging in, use the session with:');
-  console.log('  playwright screenshot ' + url + ' --session ' + sessionName);
-  console.log('  playwright pdf ' + url + ' --session ' + sessionName);
-  console.log('  playwright open ' + url + ' --session ' + sessionName);
-  console.log('');
+  // Launch browser as detached process so we return immediately
+  // User logs in interactively, then closes browser to save session
+  var fullCmd = 'unset NODE_OPTIONS; ' + cmd;
+  var child = require('child_process').spawn('bash', ['-c', fullCmd], {
+    detached: true,
+    stdio: 'ignore'
+  });
+  child.unref();
 
-  var result = execCommand(cmd, { ignoreStderr: true });
-
-  // Check if session was saved
-  try {
-    if (fs.existsSync(sessPath) && getFileSize(sessPath) > 10) {
-      console.log('');
-      console.log('Session saved: ' + sessionName);
-      console.log('  File: ' + sessPath);
-      console.log('  Size: ' + formatBytes(getFileSize(sessPath)));
-    } else {
-      console.log('');
-      console.log('Warning: Session file appears empty. You may need to try again.');
-    }
-  } catch (e) {}
+  console.log(JSON.stringify({
+    success: true,
+    action: 'login',
+    url: url,
+    sessionName: sessionName,
+    sessionFile: sessPath,
+    message: 'Browser opened for interactive login. Log in, then close the browser to save session.'
+  }));
 }
 
 // ===================================================================
@@ -920,19 +986,52 @@ function cmdUninstall(opts) {
  * the module directly.
  */
 function findPlaywrightModulePath() {
-  // Try common locations
-  var paths = [
-    // npm global install via @playwright/cli
-    exec('node -e "try{console.log(require.resolve(\'playwright\'))}catch(e){}" 2>/dev/null').trim(),
-    // nvm global
-    exec('ls /Users/*/\\.nvm/versions/node/*/lib/node_modules/@playwright/cli/node_modules/playwright/index.mjs 2>/dev/null || true').trim().split('\n')[0],
-    // Homebrew node
-    exec('ls /opt/homebrew/lib/node_modules/@playwright/cli/node_modules/playwright/index.mjs 2>/dev/null || true').trim().split('\n')[0],
-    // System node
-    exec('ls /usr/local/lib/node_modules/@playwright/cli/node_modules/playwright/index.mjs 2>/dev/null || true').trim().split('\n')[0],
-    // npx resolve
-    exec('npx --yes playwright --version >/dev/null 2>&1 && node -e "console.log(require.resolve(\'@playwright/cli/node_modules/playwright\'))" 2>/dev/null').trim(),
-  ];
+  // Try common locations using both sandbox exec and child_process fallback
+  var paths = [];
+
+  // Try node resolve via child_process (most reliable)
+  try {
+    var cp = require('child_process');
+    var resolveResult = cp.execSync('node -e "try{console.log(require.resolve(\'playwright\'))}catch(e){}"', { encoding: 'utf8', timeout: 15000 }).trim();
+    if (resolveResult && resolveResult.length > 5 && !resolveResult.includes('Error')) {
+      paths.push(resolveResult);
+    }
+  } catch (e) {}
+
+  // Try sandbox exec as fallback
+  try {
+    var resolveResult2 = exec('node -e "try{console.log(require.resolve(\'playwright\'))}catch(e){}" 2>/dev/null').trim();
+    if (resolveResult2 && resolveResult2.length > 5 && !resolveResult2.includes('Error')) {
+      paths.push(resolveResult2);
+    }
+  } catch (e) {}
+
+  // nvm global
+  try {
+    var nvmPath = exec('ls /Users/*/\\.nvm/versions/node/*/lib/node_modules/@playwright/cli/node_modules/playwright/index.mjs 2>/dev/null || true').trim().split('\n')[0];
+    if (nvmPath) paths.push(nvmPath);
+  } catch (e) {}
+
+  // Also try via child_process for nvm path
+  try {
+    var cp2 = require('child_process');
+    var nvmPath2 = cp2.execSync('ls /Users/*/\\.nvm/versions/node/*/lib/node_modules/@playwright/cli/node_modules/playwright/index.mjs 2>/dev/null || true', { encoding: 'utf8', timeout: 10000 }).trim().split('\n')[0];
+    if (nvmPath2) paths.push(nvmPath2);
+  } catch (e) {}
+
+  // Homebrew node
+  try {
+    paths.push(exec('ls /opt/homebrew/lib/node_modules/@playwright/cli/node_modules/playwright/index.mjs 2>/dev/null || true').trim().split('\n')[0]);
+  } catch (e) {}
+
+  // npx resolve via child_process
+  try {
+    var cp3 = require('child_process');
+    var npxResult = cp3.execSync('unset NODE_OPTIONS; npx --yes playwright --version >/dev/null 2>&1 && node -e "console.log(require.resolve(\'@playwright/cli/node_modules/playwright\'))" 2>/dev/null', { encoding: 'utf8', timeout: 30000 }).trim();
+    if (npxResult && npxResult.length > 5 && !npxResult.includes('Error')) {
+      paths.push(npxResult);
+    }
+  } catch (e) {}
 
   for (var i = 0; i < paths.length; i++) {
     var p = paths[i];
